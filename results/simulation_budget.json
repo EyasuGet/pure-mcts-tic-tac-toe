@@ -1,0 +1,198 @@
+{
+  "games_per_budget": 200,
+  "base_seed": 0,
+  "budgets": [
+    100,
+    500,
+    1000,
+    5000,
+    10000
+  ],
+  "results": {
+    "100": {
+      "games": 200,
+      "wins": {
+        "MCTS": 183,
+        "Random": 5
+      },
+      "losses": {
+        "MCTS": 5,
+        "Random": 183
+      },
+      "draws": 12,
+      "avg_game_moves": 6.13,
+      "avg_move_time_s": {
+        "MCTS": 0.0014184051539548198,
+        "Random": 3.1515210043596055e-06
+      },
+      "total_time_s": {
+        "MCTS": 0.9304737809943617,
+        "Random": 0.0017963669724849751
+      },
+      "stats": {
+        "MCTS": {
+          "games": 200,
+          "reuse_hits": 0.0,
+          "reuse_misses": 0.0,
+          "reused_nodes": 0.0,
+          "simulations_per_game": 328.0,
+          "nodes_created_per_game": 234.19,
+          "tree_size_per_game": 1.47,
+          "avg_selection_depth": 1.4448366666666665
+        },
+        "Random": {
+          "games": 200,
+          "moves_played": 570.0
+        }
+      }
+    },
+    "500": {
+      "games": 200,
+      "wins": {
+        "MCTS": 191,
+        "Random": 0
+      },
+      "losses": {
+        "MCTS": 0,
+        "Random": 191
+      },
+      "draws": 9,
+      "avg_game_moves": 5.965,
+      "avg_move_time_s": {
+        "MCTS": 0.006777621468116627,
+        "Random": 3.102774522134992e-06
+      },
+      "total_time_s": {
+        "MCTS": 4.358010603998991,
+        "Random": 0.0017065259871742455
+      },
+      "stats": {
+        "MCTS": {
+          "games": 200,
+          "reuse_hits": 0.0,
+          "reuse_misses": 0.0,
+          "reused_nodes": 0.0,
+          "simulations_per_game": 1607.5,
+          "nodes_created_per_game": 904.675,
+          "tree_size_per_game": 1.035,
+          "avg_selection_depth": 2.3009121666666665
+        },
+        "Random": {
+          "games": 200,
+          "moves_played": 550.0
+        }
+      }
+    },
+    "1000": {
+      "games": 200,
+      "wins": {
+        "MCTS": 194,
+        "Random": 0
+      },
+      "losses": {
+        "MCTS": 0,
+        "Random": 194
+      },
+      "draws": 6,
+      "avg_game_moves": 5.9,
+      "avg_move_time_s": {
+        "MCTS": 0.014768779034562368,
+        "Random": 3.829438282053791e-06
+      },
+      "total_time_s": {
+        "MCTS": 9.407712245016228,
+        "Random": 0.0020793849871552084
+      },
+      "stats": {
+        "MCTS": {
+          "games": 200,
+          "reuse_hits": 0.0,
+          "reuse_misses": 0.0,
+          "reused_nodes": 0.0,
+          "simulations_per_game": 3185.0,
+          "nodes_created_per_game": 1596.805,
+          "tree_size_per_game": 1.03,
+          "avg_selection_depth": 2.665330833333333
+        },
+        "Random": {
+          "games": 200,
+          "moves_played": 543.0
+        }
+      }
+    },
+    "5000": {
+      "games": 200,
+      "wins": {
+        "MCTS": 194,
+        "Random": 0
+      },
+      "losses": {
+        "MCTS": 0,
+        "Random": 194
+      },
+      "draws": 6,
+      "avg_game_moves": 5.9,
+      "avg_move_time_s": {
+        "MCTS": 0.0831374024811627,
+        "Random": 5.494086713126536e-06
+      },
+      "total_time_s": {
+        "MCTS": 53.0416627829818,
+        "Random": 0.0029777949985145824
+      },
+      "stats": {
+        "MCTS": {
+          "games": 200,
+          "reuse_hits": 0.0,
+          "reuse_misses": 0.0,
+          "reused_nodes": 0.0,
+          "simulations_per_game": 15950.0,
+          "nodes_created_per_game": 4781.55,
+          "tree_size_per_game": 1.02,
+          "avg_selection_depth": 3.788479033333333
+        },
+        "Random": {
+          "games": 200,
+          "moves_played": 542.0
+        }
+      }
+    },
+    "10000": {
+      "games": 200,
+      "wins": {
+        "MCTS": 189,
+        "Random": 0
+      },
+      "losses": {
+        "MCTS": 0,
+        "Random": 189
+      },
+      "draws": 11,
+      "avg_game_moves": 5.955,
+      "avg_move_time_s": {
+        "MCTS": 0.15613664785337455,
+        "Random": 5.042139951414852e-06
+      },
+      "total_time_s": {
+        "MCTS": 100.08359127401309,
+        "Random": 0.0027731769732781686
+      },
+      "stats": {
+        "MCTS": {
+          "games": 200,
+          "reuse_hits": 0.0,
+          "reuse_misses": 0.0,
+          "reused_nodes": 0.0,
+          "simulations_per_game": 32050.0,
+          "nodes_created_per_game": 6718.17,
+          "tree_size_per_game": 1.045,
+          "avg_selection_depth": 4.235336958333334
+        },
+        "Random": {
+          "games": 200,
+          "moves_played": 550.0
+        }
+      }
+    }
+  }
+}
