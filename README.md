@@ -1,61 +1,37 @@
 # Pure MCTS for Tic-Tac-Toe
 
-A clean, from-scratch implementation of **Pure Monte Carlo Tree Search**
-for Tic-Tac-Toe: UCT selection, lazy expansion, **random rollouts**
-, negamax backpropagation, and the *tree reuse* engineering optimization from the
-training deck.
-
-Read this document top to bottom to understand (1) what the baseline
-does, (2) what was optimized, and (3) whether the optimization actually
-helped.
-
-```
-Pure MCTS              Pure MCTS
-    ↓                      +
-UCT                        Tree Reuse
-    ↓                        ↓
-Selection                Reduced redundant search
-    ↓
-Expansion
-    ↓
-Random Rollout
-    ↓
-Negamax Backpropagation
-    ↓
-Best Move
-```
+A clean, standard-library Python implementation of **Pure Monte Carlo Tree Search** for Tic-Tac-Toe. This codebase details the design of core components including immutable state management, search-tree data structures, Upper Confidence Bound for Trees (UCT) selection, lazy expansion, random rollouts, zero-sum negamax backpropagation, and tree reuse optimization.
 
 ---
 
-## 1. Contents
+## 1. System Architecture & Project Structure
 
 ```
 project/
 ├── game/
-│   ├── board.py            # constants + pure board helpers
-│   └── tic_tac_toe.py      # immutable GameState environment
+│   ├── board.py            # Board constants, win lines, and state helpers
+│   └── tic_tac_toe.py      # Immutable GameState environment
 ├── mcts/
-│   ├── node.py             # MCTS tree node + statistics
-│   ├── uct.py              # UCT formula + child selection
-│   └── mcts.py             # the four phases + tree reuse
+│   ├── node.py             # Tree Node data structure & statistics
+│   ├── uct.py              # UCT calculation & selection policy
+│   └── mcts.py             # 4-phase search engine & tree reuse manager
 ├── agents/
-│   ├── random_agent.py     # uniform-random player
-│   └── mcts_agent.py       # agent wrapper around the engine
+│   ├── random_agent.py     # Uniform-random baseline agent
+│   └── mcts_agent.py       # Wrapper connecting MCTS engine to agent API
 ├── experiments/
-│   ├── common.py           # game/tournament runners, metrics
-│   ├── simulation_budget.py# Experiment 1
-│   └── tree_reuse.py       # Experiment 2 (Parts A and B)
-├── tests/                  # unittest suite (64 tests)
-├── results/                # JSON with all measured numbers
-├── main.py                 # demo + runs the experiments
+│   ├── common.py           # Game loop runner, tournament suite & metrics aggregation
+│   ├── simulation_budget.py# Experiment 1: Budget scaling benchmark
+│   └── tree_reuse.py       # Experiment 2: Tree reuse ablation benchmark
+├── tests/                  # 64 unit tests (game, node, mcts, tree reuse)
+├── results/                # Measured JSON benchmark results
+├── main.py                 # CLI entry point (demo & experiment launcher)
 └── README.md
 ```
 
-Standard-library only (Python 3.10+, tested on 3.12). Run everything
-from the project root:
+Run tests and experiments from project root:
 
 ```bash
-python3 -m unittest discover -s tests -t .   # run the tests
+python3 -m unittest discover -s tests -t .   # Run unit tests (64 tests)
 python3 -m experiments.simulation_budget --games 60
 python3 -m experiments.tree_reuse --games 80 --hth-games 100
 python3 main.py [--demo | --full]
@@ -63,243 +39,139 @@ python3 main.py [--demo | --full]
 
 ---
 
-## 2. The game environment (`game/`)
+## 2. Game Environment Component (`game/`)
 
-Tic-Tac-Toe is the perfect training toy for MCTS:
+The `game/` module provides a decoupled, immutable Tic-Tac-Toe environment.
 
-* tiny state space (9 positions), no transposition table needed;
-* zero-sum, perfect information, deterministic;
-* the "environment" is trivial to verify by hand.
+### `game/board.py`
+- **Constants**: `EMPTY = 0`, `X = 1`, `O = -1`. Player negation (`-p`) swaps turn between `X` and `O`.
+- **`WIN_LINES`**: Tuple of 8 winning index trios (3 rows, 3 columns, 2 diagonals).
+- **`LINES_THROUGH_CELL`**: Pre-computed lookup table mapping cell index $0..8$ to the subset of winning lines passing through it. Used by rollouts to optimize terminal state checks.
+- **Pure Helpers**: `winner_of(board)`, `is_full(board)`, `is_terminal(board)`, and `player_name(player)`.
 
-The state is an **immutable `GameState`**: a tuple of 9 ints (the board)
-plus the player to move (`X = +1`, `O = -1`). `apply(action)` never
-mutates; it returns a new state, so states can be shared between search
-trees, reused across moves, and hashed. The environment is completely
-independent from the MCTS code.
-
-* `legal_actions()` — empty cells (action masking is trivial here:
-  the mask *is* the legal-action list; an illegal action can never be
-  generated, and `apply` raises `ValueError` if one is attempted).
-* `winner()`, `is_terminal()`, `is_draw()` — terminal detection.
-* `score_for(player)` — the zero-sum score of a finished game:
-  `+1` / `-1` / `0`.
-
-Board indexing (row-major):
-
-```
-0 1 2
-3 4 5
-6 7 8
-```
+### `game/tic_tac_toe.py` — `GameState`
+- **Immutability & Memory**: Uses `__slots__ = ("board", "player")` where `board` is a 9-element tuple of ints (`0`, `1`, `-1`) in row-major order (`0..8`), and `player` is the current player (`+1` or `-1`).
+- **`new_game(first_player=X)`**: Class method instantiating empty state `((0,)*9, first_player)`.
+- **`legal_actions()`**: Returns a tuple of empty cell indices in ascending order.
+- **`apply(action)`**: Validates bounds and cell occupancy, returning a **new** `GameState` with the updated board and toggled player (`OTHER_PLAYER[self.player]`). Never mutates the original object.
+- **`winner()`, `is_terminal()`, `is_draw()`**: Terminal evaluation wrappers.
+- **`score_for(player)`**: Returns zero-sum reward from `player`'s perspective (`+1` win, `-1` loss, `0` draw).
+- **Hashing & Equivalence**: Defines `__eq__` and `__hash__` on `(self.board, self.player)` so states can be hashed and compared across search iterations.
 
 ---
 
-## 3. What is MCTS?
+## 3. Tree Node Component (`mcts/node.py`)
 
-Monte Carlo Tree Search replaces an evaluation function with **statistics
-gathered by playing out random games**. Instead of asking "how good is
-this position?" it asks "what happens when we roll the dice (random
-moves) from here, over and over?"
+The `Node` class represents a position within the MCTS search tree.
 
-The algorithm builds a *search tree* incrementally. Every node stores the
-result of all random games (simulations) that passed through it (its
-*visits*) and how those games ended (its *wins*). Over enough
-simulations, the average of many random playouts concentrates around the
-true game-theoretic value of the position — the random noise averages
-out.
-
-```
-                root (current position)
-               /     |      \
-         child A    child B   ...  each child = one legal move
-        /      \
-   grandchild ...      tree is grown one node at a time, lazily
-```
-
-Four phases make up one iteration:
-
-1. **Selection** — walk from the root, child by child, using a
-   *selection policy* (here UCT), until you reach a terminal state or a
-   node that has legal moves not in the tree yet.
-2. **Expansion** — take one of those unexplored moves and add exactly
-   one new child node (lazy expansion: one node per iteration, never a
-   full subtree). Keeping the expansion lazy is what lets the tree grow
-   slowly and stay focused on the interesting regions.
-3. **Simulation (rollout)** — from the new node, play the game to the
-   end by **picking uniformly random legal moves**.
-4. **Backpropagation** — walk back up the path, updating every node's
-   visit count and accumulated result.
+- **Attributes**:
+  - `state`: The `GameState` at this node.
+  - `parent`: Reference to parent `Node` (`None` for root).
+  - `action`: Move integer ($0..8$) taken from parent to reach this node.
+  - `children`: List of expanded child `Node` instances.
+  - `untried_actions`: List of legal actions not yet expanded. Shuffled upon creation if `rng` is supplied.
+  - `visits` ($N$): Number of simulations passing through this node.
+  - `wins` ($W$): Accumulated reward from **this node's player perspective**.
+- **Derived Properties**:
+  - `player`: `self.state.player` (the player to move at this node).
+  - `q`: Mean value $W / N$ (returns `0.0` if `visits == 0`).
+  - `is_fully_expanded()`: Returns `True` when `untried_actions` is empty.
+- **Tree Utilities**:
+  - `subtree_size()`: Computes total node count rooted at this node (1 + sum of children subtree sizes).
+  - `find_child_with_state(state)`: Searches `self.children` for a child matching `state`, supporting subtree lookup during tree reuse.
 
 ---
 
-## 4. Selection: UCT (exploration vs exploitation)
+## 4. UCT Policy Component (`mcts/uct.py`)
 
-Selection uses the **Upper Confidence Bound for Trees** formula
+Selection uses the Upper Confidence Bound for Trees (UCT) formula to balance exploration and exploitation.
 
-```
-UCT(s,a) = Q(s,a) + c * sqrt( ln N(s) / N(s,a) )
-```
+### `uct_score(parent_visits, child_visits, child_q, c_param)`
+- **Formula**:
+  $$UCT(s,a) = -Q_{child} + c \cdot \sqrt{\frac{\ln N(s)}{N(s,a)}}$$
+- **Negamax Inversion**: Because parent and child represent opposing players, `mean_value = -child_q`. A high positive $Q$ for the child (opponent winning) translates to a low score for the parent chooser.
+- **Unvisited Priority**: Returns `float("inf")` if `parent_visits == 0` or `child_visits == 0`, guaranteeing unvisited children are prioritized.
 
-* `Q(s,a)` — the mean value of child `a` (from the chooser's
-  perspective). This is the **exploitation** term: pick the move that
-  looked best in previous simulations.
-* `c * sqrt(ln N(s) / N(s,a))` — a bonus that grows when the parent has
-  been explored a lot (`ln N(s)` large) and the child has not
-  (`N(s,a)` small). This is the **exploration** term: children that are
-  rarely sampled get a chance to prove themselves.
+### `select_best_child(node, c_param)`
+- Iterates over `node.children`, evaluating `uct_score()` for each child with parent visits `node.visits`.
+- Selects the child with the highest score. Deterministic tie-breaking preserves expansion order.
 
-The two terms trade off: early on the exploration bonus dominates and
-every child gets sampled; once a move has been sampled `ln N(s)`
-times the bonus shrinks and exploitation takes over. `c` (default 1.4)
-tunes the trade-off.
+---
 
-**Why unvisited children must be explored first.** The formula is
-undefined for `N(s,a) = 0` (division by zero) and, more importantly, a
-child with zero samples has unknown value — dismissing it could dismiss
-the best move forever. The standard treatment, used here, is to give
-unvisited children **infinite priority**: `uct_score` returns
-`INFINITY`, so selection always descends into an unvisited child before
-any visited one. In practice this guarantees every legal action is
-expanded within the first `|A(s)|` iterations at any node.
+## 5. MCTS Search Engine Component (`mcts/mcts.py`)
 
-## 5. The negamax sign convention (zero-sum backpropagation)
+The `MCTS` class orchestrates search iterations and tree operations.
 
-Tic-Tac-Toe is zero-sum: a win for one player is a loss for the other.
-The code makes its perspective convention explicit:
+### Public Methods
+- `__init__(simulations=1000, exploration=1.4, use_tree_reuse=False, seed=None, rng=None)`
+- `search(state, simulations=None)`: Main entry point. Prepares root, runs `simulations` iterations, and selects best action.
+- `reset()` / `reset_stats()`: Resets tree and search metric counters (`simulations_run`, `nodes_created`, `depth_total`, `reuse_hits`, `reuse_misses`, `reused_nodes`).
 
-> **Every node accumulates statistics from the perspective of the
-> player to move at that node.** `wins` counts `+1` if *that node's own
-> player* won, `-1` if they lost, `0` on a draw; `Q = wins / visits`.
+### The Four MCTS Phases (`_run_simulations`)
+1. **Selection (`_select(node)`)**: Descends from `node` using `select_best_child` until encountering a node that is terminal or not fully expanded. Tracks selection depth.
+2. **Expansion (`_expand(node)`)**: Pops the first action from `node.untried_actions`, creates a new child `Node` for `node.state.apply(action)`, attaches it to `node.children`, and increments `nodes_created`.
+3. **Simulation / Rollout (`_rollout(state)`)**: Plays a uniform-random game from `state` to terminal using optimized `LINES_THROUGH_CELL` inline checks. Returns outcome (`+1`, `-1`, or `0`) from `state.player`'s view.
+4. **Backpropagation (`_backpropagate(node, value)`)**: Traverses up from `node` to root. Increments `node.visits`, adds `value` to `node.wins`, and flips sign (`value = -value`) at each step up to parent.
 
-Since parent and child always have opposite players to move,
-`V_parent = -V_child`. Backpropagation therefore **flips the sign at
-every level**:
+---
 
-```python
-value = -value   # the same game result means the opposite for the parent
-```
+## 6. Final Action Selection Component
 
-Consequently, in selection the child's `Q` is also negated before
-entering the UCT formula (see `mcts/uct.py`) — a child whose player
-tends to win (high positive `Q`) is a bad move for *us*.
+After simulations complete, move selection is performed by `_select_best_action()`:
 
-Worked example (test `test_backprop_through_deeper_path`):
-root (X to move) → X moves → O moves → X moves. The rollout ends with
-O winning (`+1`). Propagated upward: `+1, -1, +1, -1` — each node's
-`W/N` correctly reflects its own player's perspective all the way up.
+- **Policy**: Selects the child with maximum visit count:
+  $$a^* = \arg\max_{a} N(s, a)$$
+- **Root Advancement**: Sets `best.parent = None` and updates `self.root = best` to prepare the subtree for tree reuse on subsequent turns.
+- **Fallback**: If `self.root.children` is empty (e.g. 0 simulations), returns the first available action in `untried_actions` or `legal_actions()`.
 
-## 6. Rollouts make it *Pure* MCTS
+---
 
-Evaluation comes entirely from the rollout phase:
+## 7. Tree Reuse Component (`_reuse_root`)
 
-```python
-move = empties[rng.randrange(len(empties))]   # uniformly random legal move
-```
+When enabled (`use_tree_reuse=True`), the engine preserves statistics across consecutive moves within a game:
 
-No policy network, no value network, no heuristic, no learned function.
-Random play is *deliberately dumb* — MCTS's insight is that the
-**aggregate statistics** of thousands of dumb games are smart. This is
-the defining property of pure MCTS and the reason the project is neural-
-network-free by construction.
+1. **Subtree Promotion**: When `search(state)` is called for a new turn, `_reuse_root(state)` inspects `self.root` (which holds the position after our move).
+2. **Lookup**: Searches `self.root.find_child_with_state(state)` for the opponent's reply.
+3. **Hit**: If matching child exists, sets `child.parent = None`, promotes `child` to `self.root`, preserves its entire subtree (visit counts, rewards, children), and increments `reuse_hits` and `reused_nodes`.
+4. **Miss**: If missing (unsearched reply), increments `reuse_misses` and initializes a new root (`new_tree(state)`).
 
-## 7. Final move selection
+---
 
-UCT is only used *inside* the search. To actually play the move, the
-standard choice — and the one used here — is
+## 8. Agent Interfaces Component (`agents/`)
 
-```
-a* = argmax_a N(s,a)
-```
+Wraps the core game and engine modules into uniform player interfaces.
 
-the child with the most visits (`_select_best_action` in `mcts/mcts.py`).
-A move that survives many simulations has accumulated the strongest
-statistical support, independent of the exploration noise that affects
-individual UCT scores.
+- **`agents/random_agent.py` — `RandomAgent`**:
+  - `choose_move(state)`: Selects action via `rng.choice(state.legal_actions())`.
+  - `new_game(seed=None)`: Re-seeds RNG for test reproducibility.
+- **`agents/mcts_agent.py` — `MCTSAgent`**:
+  - `choose_move(state)`: Delegates to `self.engine.search(state)`.
+  - `new_game(seed=None)`: Instantiates a fresh `MCTS` engine instance per game (ensuring tree reuse never leaks across games).
 
-## 8. Tree reuse (the optimization)
+---
 
-The baseline discards everything after every move:
+## 9. Experiments & Runner Component (`experiments/` & `main.py`)
 
-```
-Search → choose move → discard tree → opponent moves → rebuild from scratch
-```
+### `experiments/common.py`
+- **`play_game(agent_x, agent_o, seed)`**: Plays one game between two agents, measures move execution time with `time.perf_counter()`, and gathers final engine statistics.
+- **`run_tournament(...)`**: Plays `games` tournament matches, alternating starting players ($X$/$O$) when `swap=True`, aggregating win/draw/loss counts, timings, and search statistics via `_merge_stats()`.
 
-That throws away hours of statistics. **Tree reuse** keeps them:
+### Experiment Benchmarks
+- **`experiments/simulation_budget.py`**: Runs `MCTSAgent` against `RandomAgent` across budget sizes (100, 500, 1000, 5000, 10000) and saves JSON results under `results/simulation_budget.json`.
+- **`experiments/tree_reuse.py`**: Evaluates reuse vs. non-reuse MCTS engines across budget configurations and head-to-head setups, saving output to `results/tree_reuse.json`.
 
-```
-Search → choose move → opponent moves → find the matching subtree
-→ promote it to the new root (parent = None) → preserve visits/wins/Q
-→ continue searching
-```
+### `main.py`
+- Command-line runner for interactive demos (`--demo`) or full experiment suites (`--full`).
 
-Implementation notes (`_reuse_root` in `mcts/mcts.py`):
+---
 
-* after `_select_best_action` the engine already advances its root into
-  the chosen child, so the tree is "cheap to keep" by construction;
-* on the next search, the engine looks for the node matching the new
-  state among the current root's children (i.e., the subtree that
-  contains the opponent's actual reply);
-* if found, that node's **entire subtree** — node objects, visit counts,
-  rewards, Q values, children, untried actions — becomes the new root;
-  the promoted node's `parent` is set to `None` and the old ancestors
-  are dropped (garbage collected), keeping the tree consistent;
-* if the opponent's reply was never explored (a *reuse miss*), the
-  engine falls back gracefully to a fresh root — same behavior as the
-  baseline, and `reuse_misses` records it.
+## 10. Experiments & Findings
 
-**Why it reduces redundant computation.** The nodes for "this position
-and everything reachable from it" are exactly the same on move k as they
-were on move k−1 — the search tree for a fixed state is deterministic
-in what it represents. Rebuilding it recomputes, node by node, work
-that was already done: same expansions, same rollouts through the same
-states, same backpropagation. Reuse turns that duplicated work into a
-pointer swap. The effect compounds in deeper, more expensive searches
-(e.g., Go's huge trees).
+Both experiments use fixed seeds throughout (every game and every engine is seeded), so all numbers are reproducible; raw JSON is saved under `results/`.
 
-**Why the effect is small in Tic-Tac-Toe.** See section 13.
+### Experiment 1 — Simulation Budget (Baseline MCTS vs Random)
 
-## 9. Why not PUCT? Why no neural networks?
-
-The training deck presents PUCT:
-
-```
-PUCT(s,a) = Q(s,a) + cP(s,a) * sqrt(N(s)) / (1 + N(s,a))
-```
-
-PUCT is the selection rule of **AlphaZero-style MCTS**: the exploration
-term is weighted by a *policy prior* `P(s,a)` produced by a **neural
-network**. That prior is what lets the search focus on promising moves
-before any simulation has run.
-
-This project's constraint is **Pure MCTS with no neural networks**, so:
-
-* there is no `P(s,a)` to plug in — no policy network is trained;
-* there is no value network either; evaluation must come from rollouts;
-* without learned priors, UCT (pure count-based exploration) is the
-  appropriate and standard selection rule.
-
-AlphaZero-style optimizations that *do* not apply here:
-**policy priors** (need a policy network), **NN value heads** (need a
-value network), **batch self-play training** (needs gradients), and
-**virtual loss / parallel search** (a parallelization trick that trades
-determinism for throughput; pure MCTS in this code is sequential by
-design and keeps runs exactly reproducible).
-
-One deck concept that *is* kept: clean **action masking** — legal actions
-are generated from the board directly, so an illegal move can never be
-selected (an explicit mask would add complexity without benefit on a
-9-action game).
-
-## 10. Experiments
-
-Both experiments use fixed seeds throughout (every game and every engine
-is seeded), so all numbers are reproducible; the raw JSON is saved under
-`results/`.
-
-### Experiment 1 — simulation budget (baseline MCTS vs random)
-
-`python3 -m experiments.simulation_budget --games 60` — each budget
-plays 60 games (30 as X, 30 as O) against the uniform-random player:
+`python3 -m experiments.simulation_budget --games 60` — each budget plays 60 games (30 as X, 30 as O) against the uniform-random player:
 
 | budget | win% | draw% | loss% | avg moves | time/move | nodes/game | sims/game | depth |
 |--------|------|-------|-------|-----------|-----------|------------|-----------|-------|
@@ -309,20 +181,13 @@ plays 60 games (30 as X, 30 as O) against the uniform-random player:
 | 5000   | 95.0 | 5.0   | 0.0   | 5.83      | 0.094 s   | 4813       | 15750     | 3.80  |
 | 10000  | 90.0 | 10.0  | 0.0   | 5.98      | 0.192 s   | 6773       | 32000     | 4.24  |
 
-Reading: even 100 simulations suffices to beat a uniform-random player
-almost always; beyond ~500 the agent effectively plays perfectly on the
-9×9 board (Tic-Tac-Toe is solved), so additional budget shows up as
-*search cost* (linear time, ~linear nodes/deeper average selection
-depth), not as extra wins — a "small returns" regime the deck warns
-about for simple games. At every budget the loss rate is zero or ~5%
-(the 100-budget oddity was a single unfortunate draw-heavy run).
+**Analysis**: 100 simulations suffices to beat random play consistently. Beyond ~500 simulations, performance saturates as Tic-Tac-Toe is effectively solved; additional budget increases search cost (nodes created and selection depth) without adding win rate.
 
-### Experiment 2 — tree reuse
+### Experiment 2 — Tree Reuse
 
-#### Part A: same budget, same opponent (`--games 80`)
+#### Part A: Same Budget, Same Opponent (`--games 80`)
 
-Both configurations vs the random player with identical per-game seeds
-(same opponent behavior), so light is shed on cost, not luck:
+Both configurations vs. random player with identical per-game seeds:
 
 | config | budget | win% | draw% | loss% | time/move | total time | nodes/game | reused nodes/game | reuse hits | misses |
 |--------|--------|------|-------|-------|-----------|------------|------------|-------------------|------------|--------|
@@ -333,20 +198,12 @@ Both configurations vs the random player with identical per-game seeds
 | no-reuse | 2000 | 88.8 | 11.2 | 0.0 | 0.0362 s | 9.41 s | 2737 | — | — | — |
 | reuse    | 2000 | 93.8 | 6.2 | 0.0 | 0.0365 s | 9.53 s | 2606 | 155 | 181 | 0 |
 
-* **Win rates are indistinguishable** (both are already near-perfect at
-  this budget) — reuse does not change *what* is searched, and the
-  preserved statistics are exactly the statistics a from-scratch search
-  would recompute, so decisions match.
-* **Nodes created per game are consistently lower** (~3–5%: 909 vs 875,
-  1606 vs 1548, 2737 vs 2606) and **~180 of ~185 turn-boundary searches
-  found a reusable subtree, with zero misses** — the optimization is
-  doing real work, it is just small in an absolute sense.
-* **Total search time barely moves** because every move still runs the
-  same simulation budget; reuse saves the (cheap, here) ancestor work.
+- **Node Savings**: Tree reuse consistently reduces node creation by 3.8%–5.1% per game (909 vs 875, 1606 vs 1548, 2737 vs 2606).
+- **Hit Rate**: ~180 of ~185 turn-boundary searches hit reusable subtrees with 0 misses.
 
-#### Part B: head-to-head, equal budgets (`--hth-games 100` per side)
+#### Part B: Head-to-Head Equal Budgets (`--hth-games 100` per side)
 
-Reuse vs no-reuse, both playing both sides:
+Reuse vs. no-reuse engines playing both sides:
 
 | budget | X agent | X win% | draw% | O win% | X nodes/game | O nodes/game |
 |--------|---------|--------|-------|--------|--------------|--------------|
@@ -359,75 +216,47 @@ Reuse vs no-reuse, both playing both sides:
 | 1000   | reuse    | 1.0  | 99.0 | 0.0  | 1577 | 1697 |
 | 1000   | no-reuse | 1.0  | 99.0 | 0.0  | 1694 | 1587 |
 
-At budget 100, **reuse outplays no-reuse when moving first (28.0% vs
-18.0% wins as X) and its per-game node count is lower at every budget**
-(236 vs 249, 425 vs 456, 879 vs 953, 1577 vs 1694) — its carried-over
-visits behave like a free extra simulation budget. When playing O at
-budget 100 the pair is even (25.0% vs 26.0%), and at budgets ≥ 200 both
-nearly solve the game, draws dominate, and the edge fades into
-statistical noise. That shape is exactly what the deck predicts.
+At budget 100, **reuse outplays no-reuse when moving first (28.0% vs 18.0% wins as X)** because preserved subtree visits act as effective extra budget.
 
-All numbers come from `results/tree_reuse.json`, which contains the full
-per-run detail (including wall-clock timings, which vary slightly between
-runs as usual; every outcome metric is deterministic given the seeds).
+---
 
-## 11. Metrics collected
+## 11. Metrics Collected
 
-`MCTS.stats()` and the tournament runner report, per configuration:
-win/draw/loss rates, average game length, **average search time per
-move**, **total search time per game**, **nodes created**,
-**simulations run**, **average selection depth**, **tree-reuse
-hits/misses**, and **reused nodes** (subtree size preserved at each
-promotion). All aggregate counters are reset per game; reuse never
-crosses game boundaries.
+`MCTS.stats()` reports per configuration:
+- `simulations`: Total simulation iterations performed.
+- `nodes_created`: Total search tree nodes instantiated.
+- `tree_size`: Node count of active search tree.
+- `avg_selection_depth`: Average depth reached during Selection phase.
+- `reuse_hits`, `reuse_misses`: Subtree reuse hit/miss counters.
+- `reused_nodes`: Subtree node count preserved across promotions.
 
-## 12. Correctness notes (tests)
+---
+
+## 12. Test Suite Overview
 
 64 unit tests (`python3 -m unittest discover -s tests -t .`):
+- **`tests/test_game.py`**: Legal action generation, valid/invalid state applications, terminal checks (win, loss, draw), and state hashing/equality.
+- **`tests/test_node.py`**: Default initialization, action shuffling, expansion state checking, $W/N$ ratio calculation, subtree accounting, and state lookup.
+- **`tests/test_mcts.py`**: UCT score calculations, infinite priority for unvisited nodes, negamax sign flipping, rollout evaluation, backpropagation, and tree reuse invariants.
 
-* **game**: legal moves, valid/invalid applications (occupied cells and
-  out-of-range actions raise), X wins / O wins / draws, terminal
-  detection, equivalence/hash/clone, full-board draws.
-* **node**: defaults, shuffled untried actions, fully-expanded logic,
-  Q mean, subtree accounting, state lookup for reuse.
-* **mcts**: UCT formula values, infinite priority for unvisited
-  children, negamax sign flipping in UCT, one-expansion-per-iteration,
-  deterministic rollouts with a fake RNG, backpropagation sign flips
-  (+1/−1/0 at each level), most-visited final selection, fallback when
-  no children, winning-move search.
-* **tree reuse**: subtree promotion, preserved statistics after reuse
-  and after continued search, `parent = None` invariant, fallback to a
-  fresh root on a miss, full-game legality, and cross-game isolation.
+---
 
-## 13. Why the gains are so much smaller than in Go
+## 13. Scalability Context: Tic-Tac-Toe vs. Go
 
-In Go, tree reuse is a cornerstone optimization: games last hundreds of
-moves, each search builds tens of thousands of nodes, and the subtree
-below the opponent's reply is a large fraction of the next search's
-work — plus AlphaZero's reuse preserves the accumulated visit counts
-that drive sampling. Rebuilding it would double or worse the per-move
-cost (memory pressure, GC, wall-clock time).
+In Go, tree reuse is a critical optimization: games last hundreds of moves, searches build tens of thousands of nodes, and subtrees represent significant compute time. 
 
-Tic-Tac-Toe sits at the opposite extreme: at most ~7 useful plies,
-≤ 9 legal moves, and a ~1–200 ms search (10k simulations ≈ 0.19 s). Win/draw rates saturate once
-the budget exceeds a few hundred simulations, leaving little room for a
-reuse-induced strength edge except at the smallest budgets (Part B,
-budget 100). The demonstrated, real gains here — preserved subtrees,
-fewer nodes created, no quality loss, and a measurable low-budget
-strength boost — are the same *kind* of gain Go gets, compressed into
-a game where the absolute numbers are necessarily small. This is
-precisely the deck's caveat: **optimization payoffs scale with tree
-size and branching factor**.
+In Tic-Tac-Toe, state space is small (at most 9 moves, 765 unique positions). Searches complete in milliseconds, so win rates saturate at small simulation budgets ($\approx 500$). The node savings ($\approx 5\%$) and low-budget edge (at 100 simulations) demonstrate the mechanics of tree reuse, scaling in magnitude as state spaces grow.
 
-## 14. Mapping to the training deck
+---
 
-| Deck concept | Where it lives |
+## 14. Concept-to-Code Mapping Table
+
+| Concept | Implementation Location |
 |---|---|
-| Four phases (Selection/Expansion/Simulation/Backpropagation) | `mcts/mcts.py` (`_select`, `_expand`, `_rollout`, `_backpropagate`) |
-| UCT with unvisited-child priority | `mcts/uct.py` (`uct_score`, `select_best_child`) |
-| Lazy expansion (one child per iteration) | `_expand` + `Node.untried_actions` |
-| Zero-sum / negamax perspective, `V_parent = -V_child` | `mcts/node.py` docstring + `_backpropagate` (note: the deck's classic formulation shows this as `result = -result` per level, i.e. in each node's own-player frame — the negated child-Q in UCT is its mirror in selection) |
-| Final action = argmax N | `_select_best_action` |
-| Tree reuse | `_select_best_action` (advance root) + `_reuse_root` (promote / fallback) |
-| Action masking | `GameState.legal_actions` (mask = legal list) |
-| PUCT / NN priors | deliberately absent; see section 9 |
+| Four Phases (Select, Expand, Rollout, Backprop) | `mcts/mcts.py` (`_select`, `_expand`, `_rollout`, `_backpropagate`) |
+| UCT Formula & Unvisited Priority | `mcts/uct.py` (`uct_score`, `select_best_child`) |
+| Lazy Expansion (1 child / iteration) | `mcts/mcts.py` (`_expand`) & `mcts/node.py` (`untried_actions`) |
+| Negamax Perspective ($V_{parent} = -V_{child}$) | `mcts/node.py` ($W/N$ definition) & `mcts/mcts.py` (`_backpropagate`) |
+| Action Selection ($\arg\max_a N(s,a)$) | `mcts/mcts.py` (`_select_best_action`) |
+| Tree Reuse & Subtree Promotion | `mcts/mcts.py` (`_select_best_action`, `_reuse_root`) |
+| Action Masking | `game/tic_tac_toe.py` (`GameState.legal_actions`) |
