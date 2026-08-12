@@ -172,23 +172,16 @@ class MCTS:
 
     # Final move selection
     def _select_best_action(self):
-        """Choose the actual move: the child with the most visits.
-
-        UCT is only used *inside* the search. For playing the move the
-        most-sampled child is the standard choice. The engine then moves
-        its root into that child so the subtree survives for tree reuse.
-
-        Fallback: pick the first legal action if nothing was expanded
-        (e.g. zero simulations).
-        """
+        """Choose the actual move: the child with the most visits"""
         if not self.root.children:
             if self.root.untried_actions:
                 return self.root.untried_actions[0]
             actions = self.root.state.legal_actions()
             return actions[0] if actions else None
         best = max(self.root.children, key=lambda child: child.visits)
-        best.parent = None
-        self.root = best
+        if self.use_tree_reuse:
+            best.parent = None
+            self.root = best
         return best.action
 
     # Measurements

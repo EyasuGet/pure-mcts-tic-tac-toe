@@ -15,8 +15,9 @@ class MCTSAgent:
         self.engine = MCTS(**self._config)
 
     def new_game(self, seed=None):
-        """Start a new game: fresh engine (tree reuse only spans one game)."""
-        self.engine = MCTS(seed=seed, **{
+        """Start a new game: fresh engine (tree reuse only spans one game)"""
+        seed_to_use = self._config["seed"] if seed is None else seed
+        self.engine = MCTS(seed=seed_to_use, **{
             k: v for k, v in self._config.items() if k != "seed"
         })
 
